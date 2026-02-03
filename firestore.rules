@@ -1,0 +1,20 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Transactions: only authenticated users may create a transaction document
+    // and the document.uid must match the authenticated user's uid.
+    match /transactions/{docId} {
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+      allow read:   if request.auth != null;
+      allow update, delete: if false;
+    }
+
+    // Generic rules for other user-owned collections used by the app
+    match /{coll}/{docId} {
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+      allow read: if request.auth != null;
+      allow update, delete: if request.auth != null && resource.data.uid == request.auth.uid;
+    }
+  }
+}

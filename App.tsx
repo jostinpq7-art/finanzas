@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { auth, googleProvider, isMock } from './firebase';
-import { signInWithPopup, onAuthStateChanged, User, signOut } from 'firebase/auth';
+import { signInWithPopup, onAuthStateChanged, User, signOut, createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithRedirect, getRedirectResult } from 'firebase/auth';
 import { addTransaction, getUserTransactions, updateTransactionStatus } from './services/transactionService';
 import { Transaction, TransactionStatus } from './types';
 import Dashboard from './components/Dashboard';
 import TransactionForm from './components/TransactionForm';
-import { GLASS_BUTTON_PRIMARY, GLASS_CLASSES } from './constants';
+import { GLASS_BUTTON_PRIMARY, GLASS_CLASSES, GLASS_INPUT } from './constants';
 import { LayoutDashboard, Plus, LogOut, Hexagon, AlertTriangle } from 'lucide-react';
 
 const Alert: React.FC<{ message: string; onClose: () => void }> = ({ message, onClose }) => (
@@ -27,6 +27,10 @@ const App: React.FC = () => {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authMethod, setAuthMethod] = useState<'google' | 'email'>('google');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isMock) {
@@ -38,6 +42,18 @@ const App: React.FC = () => {
       }
       setLoading(false);
     } else if (auth) {
+      // handle redirect result (useful if using redirect sign-in on mobile)
+      (async () => {
+        try {
+          const res = await getRedirectResult(auth);
+          if (res && res.user) {
+            console.log('Redirect sign-in result', res.user);
+          }
+        } catch (e) {
+          console.warn('getRedirectResult', e);
+        }
+      })();
+
       const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
         setUser(currentUser);
         if (currentUser) {
@@ -57,6 +73,11 @@ const App: React.FC = () => {
   };
 
   const handleLogin = async () => {
+    setError(null);
+    if (authMethod === 'email') {
+      return handleEmailSignIn();
+    }
+
     if (isMock) {
       const mockUser: any = {
         uid: "demo_user_123",
@@ -72,11 +93,69 @@ const App: React.FC = () => {
 
     try {
       if (auth && googleProvider) {
-        await signInWithPopup(auth, googleProvider);
+        // prefer redirect on mobile
+        const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || navigator.vendor || (window as any).opera) : '';
+        const isMobileUA = /android|iphone|ipad|ipod|mobile/i.test(ua);
+        if (isMobileUA) {
+          await signInWithRedirect(auth, googleProvider);
+        } else {
+          try {
+            await signInWithPopup(auth, googleProvider);
+          } catch (err) {
+            console.warn('Popup blocked, falling back to redirect', err);
+            await signInWithRedirect(auth, googleProvider);
+          }
+        }
       }
     } catch (error) {
       console.error("Login failed", error);
-      alert("Error de configuración de Firebase. Revise la consola.");
+      setError('Error de configuración de Firebase. Revise la consola.');
+    }
+  };
+
+  const handleEmailSignIn = async () => {
+    setError(null);
+    if (!email || !password) {
+      setError('Ingresa correo y contraseña.');
+      return;
+    }
+
+    if (isMock) {
+      const mockUser: any = { uid: `demo_${email}`, displayName: email.split('@')[0], email };
+      localStorage.setItem('demo_glass_user', JSON.stringify(mockUser));
+      setUser(mockUser);
+      await loadData(mockUser.uid);
+      return;
+    }
+
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+    } catch (e) {
+      console.error('Email sign-in failed', e);
+      setError('Error de inicio de sesión. Revisa tus credenciales.');
+    }
+  };
+
+  const handleEmailSignUp = async () => {
+    setError(null);
+    if (!email || !password) {
+      setError('Ingresa correo y contraseña.');
+      return;
+    }
+
+    if (isMock) {
+      const mockUser: any = { uid: `demo_${email}`, displayName: email.split('@')[0], email };
+      localStorage.setItem('demo_glass_user', JSON.stringify(mockUser));
+      setUser(mockUser);
+      await loadData(mockUser.uid);
+      return;
+    }
+
+    try {
+      await createUserWithEmailAndPassword(auth, email, password);
+    } catch (e) {
+      console.error('Email sign-up failed', e);
+      setError('No se pudo crear la cuenta. Revisa la consola.');
     }
   };
 
@@ -144,9 +223,28 @@ const App: React.FC = () => {
             </div>
           )}
 
-          <button onClick={handleLogin} className={GLASS_BUTTON_PRIMARY}>
-            {isMock ? 'Ingresar (Modo Prueba)' : 'Iniciar Sesión con Google'}
-          </button>
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 justify-center">
+              <button onClick={() => setAuthMethod('google')} className={`px-4 py-2 rounded-lg ${authMethod === 'google' ? 'bg-slate-900 text-white' : 'bg-white text-slate-500 border border-slate-200'}`}>Google</button>
+              <button onClick={() => setAuthMethod('email')} className={`px-4 py-2 rounded-lg ${authMethod === 'email' ? 'bg-slate-900 text-white' : 'bg-white text-slate-500 border border-slate-200'}`}>Correo</button>
+            </div>
+
+            {authMethod === 'google' ? (
+              <button onClick={handleLogin} className={GLASS_BUTTON_PRIMARY}>
+                {isMock ? 'Ingresar (Modo Prueba)' : 'Iniciar Sesión con Google'}
+              </button>
+            ) : (
+              <div className="space-y-3">
+                <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Correo electrónico" className={`${GLASS_INPUT || 'border border-slate-200 rounded-lg px-4 py-2'} w-full`} />
+                <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Contraseña" className={`${GLASS_INPUT || 'border border-slate-200 rounded-lg px-4 py-2'} w-full`} />
+                <div className="flex gap-2">
+                  <button onClick={handleEmailSignIn} className={`${GLASS_BUTTON_PRIMARY} flex-1`}>Ingresar</button>
+                  <button onClick={handleEmailSignUp} className={`flex-1 px-4 py-2 rounded-lg bg-slate-100 text-slate-700`}>Crear cuenta</button>
+                </div>
+                {error && <p className="text-rose-600 text-sm">{error}</p>}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );
